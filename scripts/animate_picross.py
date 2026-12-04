@@ -20,6 +20,7 @@ iteration); on ``test_easy`` the model needs about 1-2 iterations per round (see
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -91,6 +92,10 @@ def main() -> None:
     p.add_argument("--hold", type=int, default=6, help="extra frames on the last step")
     p.add_argument("--params", choices=("ema", "live"), default="ema")
     p.add_argument("--out-dir", type=Path, default=Path("outputs/analysis_picross/gif"))
+    p.add_argument("--gif-dpi", type=int, default=90, help="GIF resolution (90 -> 864x450 px)")
+    p.add_argument("--png-dpi", type=int, default=0,
+                   help="also write each step as a lossless PNG at this dpi, plus durations.json "
+                        "(e.g. 300 for print / PDF embedding); 0 = GIF only")
     a = p.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -139,7 +144,19 @@ def main() -> None:
     anim = FuncAnimation(fig, draw, frames=frames)
     a.out_dir.mkdir(parents=True, exist_ok=True)
     out = a.out_dir / f"{a.split}_{a.index}.gif"
-    anim.save(out, writer=PillowWriter(fps=a.fps), dpi=90)
+    anim.save(out, writer=PillowWriter(fps=a.fps), dpi=a.gif_dpi)
+    if a.png_dpi:
+        # GIF frames are 256-colour palettes at screen resolution; for print, keep each step as a
+        # full-colour PNG. Durations mirror the GIF: one step per 1/fps, the last held longer.
+        png_dir = a.out_dir / f"{a.split}_{a.index}_frames"
+        png_dir.mkdir(parents=True, exist_ok=True)
+        for t in range(a.steps + 1):
+            draw(t)
+            fig.savefig(png_dir / f"frame_{t:03d}.png", dpi=a.png_dpi)
+        step_ms = int(round(1000 / a.fps))
+        durations = [step_ms] * a.steps + [step_ms * (a.hold + 1)]
+        (png_dir / "durations.json").write_text(json.dumps(durations))
+        print(f"{png_dir}: {a.steps + 1} PNG frames at {a.png_dpi} dpi")
     plt.close(fig)
 
     first = next((k for k in range(1, a.steps + 1)
